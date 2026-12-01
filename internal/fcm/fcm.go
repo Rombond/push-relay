@@ -9,7 +9,9 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"time"
 
+	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
 
 	"github.com/Rombond/push-relay/internal/push"
@@ -19,6 +21,9 @@ const (
 	BaseURL = "https://fcm.googleapis.com"
 	scope   = "https://www.googleapis.com/auth/firebase.messaging"
 )
+
+// timeout bounds one call to FCM and one OAuth2 token fetch, like the APNs client (a variable for the tests).
+var timeout = 15 * time.Second
 
 type Client struct {
 	project string
@@ -32,6 +37,10 @@ func New(ctx context.Context, project string, credentials []byte) (*Client, erro
 	if err != nil {
 		return nil, fmt.Errorf("parse FCM credentials: %w", err)
 	}
+	// The token source fetches with the client in ctx, http.DefaultClient (no timeout) without one, and
+	// oauth2.NewClient copies its timeout to the client that calls FCM. Without it a stalled connection holds
+	// the request, and a batch, for good.
+	ctx = context.WithValue(ctx, oauth2.HTTPClient, &http.Client{Timeout: timeout})
 	return &Client{project: project, base: BaseURL, http: conf.Client(ctx)}, nil
 }
 
