@@ -61,3 +61,15 @@ func TestRegistrationDefaults(t *testing.T) {
 		t.Fatal("negative accepted")
 	}
 }
+
+func TestLiveUpdatesOnUnlessTurnedOff(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "relay.yaml")
+	os.WriteFile(p, []byte("apps:\n  x:\n"+apns+"  y:\n    live_updates: false\n"+apns+"  z:\n    live_updates: true\n"+apns), 0o600)
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Apps["x"].LiveUpdatesOn() || c.Apps["y"].LiveUpdatesOn() || !c.Apps["z"].LiveUpdatesOn() {
+		t.Fatalf("x %v y %v z %v", c.Apps["x"].LiveUpdatesOn(), c.Apps["y"].LiveUpdatesOn(), c.Apps["z"].LiveUpdatesOn())
+	}
+}

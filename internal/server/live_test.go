@@ -112,3 +112,18 @@ func TestLiveQuotaDoesNotBlockAlerts(t *testing.T) {
 		t.Fatalf("alert blocked by live quota: %d", resp.StatusCode)
 	}
 }
+
+func TestLiveRefusedWhenTheAppTurnsItOff(t *testing.T) {
+	e := setup(t, defaults)
+	e.s.Apps["tipsarr"].LiveUpdatesOff = true
+	if resp, out := e.post(t, "/v1/push", e.key, liveItem()); resp.StatusCode != 403 || out["error"] != "live updates are off for this app" {
+		t.Fatalf("%d %v", resp.StatusCode, out)
+	}
+	if len(e.ios.got) != 0 {
+		t.Fatal("sent")
+	}
+	// Alerts still go.
+	if resp, out := e.post(t, "/v1/push", e.key, good()); resp.StatusCode != 200 || out["status"] != "sent" {
+		t.Fatalf("%d %v", resp.StatusCode, out)
+	}
+}
