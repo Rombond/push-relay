@@ -53,6 +53,9 @@ type Limits struct {
 	TokenPerMinute int     `yaml:"token_per_minute"` // pushes per minute per device token
 	DailyQuota     int     `yaml:"daily_quota"`      // pushes per key per UTC day, 0 = unlimited
 	LiveDailyQuota int     `yaml:"live_daily_quota"` // live updates per key per UTC day, 0 = unlimited
+	// BatchItemsCount makes every entry of POST /v1/push/batch count against key_rate like a single push,
+	// instead of one per request. Off by default; with it on, set key_burst to at least the batch size you use.
+	BatchItemsCount bool `yaml:"batch_items_count"`
 }
 
 type App struct {

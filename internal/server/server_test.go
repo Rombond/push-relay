@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -385,5 +386,58 @@ func TestFreeTextIsNeverLogged(t *testing.T) {
 	resp.Body.Close()
 	if logs.Len() == 0 || strings.Contains(logs.String(), "SECRET") || strings.Contains(logs.String(), iosTok) {
 		t.Fatalf("logs: %s", logs.String())
+	}
+}
+
+func TestBatchItemsCountAgainstTheKeyRateLimit(t *testing.T) {
+	e := setup(t, config.Limits{KeyRate: 1, KeyBurst: 3, TokenPerMinute: 600, BatchItemsCount: true})
+	items := make([]any, 5)
+	for i := range items {
+		r := good()
+		r["id"] = strconv.Itoa(i)
+		items[i] = r
+	}
+	resp, out := e.post(t, "/v1/push/batch", e.key, map[string]any{"items": items})
+	if resp.StatusCode != 200 {
+		t.Fatalf("%d", resp.StatusCode)
+	}
+	got := out["items"].([]any)
+	for i, it := range got {
+		m := it.(map[string]any)
+		want := "sent"
+		if i >= 3 {
+			want = "rate_limited"
+			if m["retryAfter"].(float64) < 1 {
+				t.Fatalf("item %d: %v", i, m)
+			}
+		}
+		if m["status"] != want {
+			t.Fatalf("item %d: %v", i, m)
+		}
+	}
+	if len(e.ios.got) != 3 {
+		t.Fatalf("sent %d", len(e.ios.got))
+	}
+	if got := httptestRecorder(t, e); !strings.Contains(got, `push_relay_pushes_total{app="tipsarr",platform="ios",status="rate_limited"} 2`) {
+		t.Fatalf("metrics:\n%s", got)
+	}
+}
+
+func TestBatchIsOneRequestByDefault(t *testing.T) {
+	e := setup(t, config.Limits{KeyRate: 1, KeyBurst: 3, TokenPerMinute: 600})
+	items := make([]any, 5)
+	for i := range items {
+		r := good()
+		r["id"] = strconv.Itoa(i)
+		items[i] = r
+	}
+	resp, out := e.post(t, "/v1/push/batch", e.key, map[string]any{"items": items})
+	if resp.StatusCode != 200 {
+		t.Fatalf("%d", resp.StatusCode)
+	}
+	for i, it := range out["items"].([]any) {
+		if it.(map[string]any)["status"] != "sent" {
+			t.Fatalf("item %d: %v", i, it)
+		}
 	}
 }

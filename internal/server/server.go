@@ -75,6 +75,8 @@ type Server struct {
 	reg       config.Registration
 	regLim    *limit.Limiter
 	regMu     sync.Mutex
+	// perItem: every batch entry takes a token from keyLim (limits.batch_items_count).
+	perItem bool
 }
 
 func New(st *store.Store, apps map[string]*App, lim config.Limits, log *slog.Logger) *Server {
@@ -88,6 +90,7 @@ func New(st *store.Store, apps map[string]*App, lim config.Limits, log *slog.Log
 		LiveQuota: lim.LiveDailyQuota,
 		keyLim:    limit.New(rate.Limit(lim.KeyRate), lim.KeyBurst),
 		tokLim:    limit.New(rate.Limit(float64(perMin)/60), max(3, perMin/2)),
+		perItem:   lim.BatchItemsCount,
 		met:       newMetrics(),
 	}
 	s.SetRegistration(config.Registration{NewKeysPerHour: 50, PerIPPerMinute: 30, DailyQuota: 200, LiveDailyQuota: 2000})
@@ -306,7 +309,17 @@ func (s *Server) handleBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := make([]push.Result, len(body.Items))
+	keyID := strconv.FormatInt(key.ID, 10)
 	for i, it := range body.Items {
+		// With limits.batch_items_count every item counts against the key's rate limit like a single push: the
+		// first one used the token that authenticate took, the others take their own.
+		if s.perItem && i > 0 {
+			if ok, wait := s.keyLim.Allow(keyID); !ok {
+				out[i] = push.Result{Status: push.RateLimited, RetryAfter: retrySeconds(wait)}
+				s.met.count(key.App, metricPlatform(it.Platform), push.RateLimited)
+				continue
+			}
+		}
 		res, verr := s.process(r.Context(), key, it)
 		if verr != nil {
 			res = push.Result{Status: push.Failed, Error: verr.msg}
@@ -314,6 +327,14 @@ func (s *Server) handleBatch(w http.ResponseWriter, r *http.Request) {
 		out[i] = res
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+}
+
+// metricPlatform keeps the label to the known platforms, for a request that was not validated yet.
+func metricPlatform(p string) string {
+	if p == "ios" || p == "android" {
+		return p
+	}
+	return "unknown"
 }
 
 func tokenHash(platform, token string) string {

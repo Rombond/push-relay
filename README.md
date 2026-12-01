@@ -51,7 +51,7 @@ Reply `{"status": "sent" | "invalid_token" | "rate_limited" | "quota_exceeded" |
 
 `POST /v1/media` (v0.3.0, apps with `media: true`, relay with `media.base_url`): raw JPEG or PNG body (1 MiB max) with the server key. Answers `{"url": "https://<base>/m/<id>?sig=...", "expiresAt": ...}`. The image is kept in memory for `media.ttl` (1 h) and `media.max_uses` downloads (5), then gone; a restart forgets every image. `GET /m/<id>?sig=...` serves it (404 otherwise). Use it for private pictures (camera snapshot) that the phone must fetch from outside the home network: it makes `/m/` public on the relay's route.
 
-`POST /v1/push/batch` takes `{"items": [ ... ]}` (1 to 100 entries) and always answers 200 with `{"items": [result, ...]}` in the same order. `GET /healthz`. Prometheus counters on the separate `admin_listen` port at `/metrics`.
+`POST /v1/push/batch` takes `{"items": [ ... ]}` (1 to 100 entries) and always answers 200 with `{"items": [result, ...]}` in the same order. A batch counts as one request against `limits.key_rate`. With `limits.batch_items_count: true` every entry counts like a single push instead; entries over the limit come back as `rate_limited` with `retryAfter` while the others are sent, so results can interleave, and entries that fail validation still use a token. Set `key_burst` to at least the batch size you send. `GET /healthz`. Prometheus counters on the separate `admin_listen` port at `/metrics`.
 
 ### Live updates (v1.1.0)
 
