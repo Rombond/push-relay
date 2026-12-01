@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
 	"errors"
@@ -16,6 +17,10 @@ import (
 type Registration struct {
 	App, InstallID, ServerURL, Version string
 	IPHash                             string // from HashIP, "" if unknown
+	// CurrentKey is the raw key the caller sent as proof, "" if none. With RequireCurrentKey an active key is
+	// rotated only when CurrentKey is that key, so knowing the installation id alone is not enough.
+	CurrentKey        string
+	RequireCurrentKey bool
 }
 
 // RegisterResult tells whether Register created a key or rotated an existing one.
@@ -28,8 +33,13 @@ type RegisterResult struct {
 // ErrCap is returned by Register when a new key would exceed the hourly cap. Rotations never hit it.
 var ErrCap = errors.New("registration cap reached")
 
+// ErrInstallInUse is returned by Register when RequireCurrentKey is set and an active key for app+installID exists,
+// but the caller did not prove it holds that key.
+var ErrInstallInUse = errors.New("installation id in use")
+
 // Register issues a public key for app+installID. An active key for the same pair is rotated in place (old raw key
-// revoked by replacing its hash) and does not count toward capPerHour. A new or previously revoked installation gets a
+// revoked by replacing its hash) and does not count toward capPerHour; with RequireCurrentKey only when r.CurrentKey
+// is that key (ErrInstallInUse otherwise). A new or previously revoked installation gets a
 // new row, refused with ErrCap (and the wait) when capPerHour public keys were already created in the last hour
 // (0 = no cap). Callers must serialise Register so the cap check and the insert stay atomic.
 func (s *Store) Register(r Registration, capPerHour int, now time.Time) (RegisterResult, time.Duration, error) {
@@ -45,9 +55,13 @@ func (s *Store) Register(r Registration, capPerHour int, now time.Time) (Registe
 
 	var id int64
 	var revoked sql.NullString
-	err = tx.QueryRow(`SELECT id, revoked_at FROM keys WHERE app = ? AND install_id = ?`, r.App, r.InstallID).Scan(&id, &revoked)
+	var current string
+	err = tx.QueryRow(`SELECT id, revoked_at, hash FROM keys WHERE app = ? AND install_id = ?`, r.App, r.InstallID).Scan(&id, &revoked, &current)
 	switch {
 	case err == nil && !revoked.Valid:
+		if r.RequireCurrentKey && subtle.ConstantTimeCompare([]byte(hash(r.CurrentKey)), []byte(current)) != 1 {
+			return RegisterResult{}, 0, ErrInstallInUse
+		}
 		_, err = tx.Exec(`UPDATE keys SET hash = ?, rotated_at = ?, server_url = ?, version = ?, reg_ip = ? WHERE id = ?`,
 			hash(raw), ts(now), nullable(r.ServerURL), nullable(r.Version), nullable(r.IPHash), id)
 		if err != nil {

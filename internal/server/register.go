@@ -129,10 +129,19 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	if limitN < 0 {
 		limitN = 0
 	}
+	current, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ") // the same form as authenticate
+	if !ok {
+		current = ""
+	}
 	s.regMu.Lock()
 	res, wait, err := s.Store.Register(store.Registration{App: req.App, InstallID: req.InstallID, ServerURL: req.ServerURL,
-		Version: req.Version, IPHash: ipHash}, limitN, s.Now())
+		Version: req.Version, IPHash: ipHash, CurrentKey: current, RequireCurrentKey: s.reg.RotationNeedsKey}, limitN, s.Now())
 	s.regMu.Unlock()
+	if errors.Is(err, store.ErrInstallInUse) {
+		s.Log.Warn("registration without the current key", "app", req.App)
+		s.refuse(w, http.StatusConflict, "install_id_in_use", 0)
+		return
+	}
 	if errors.Is(err, store.ErrCap) {
 		s.Log.Warn("registration cap reached", "app", req.App)
 		s.refuse(w, http.StatusTooManyRequests, "registration_cap", wait)
