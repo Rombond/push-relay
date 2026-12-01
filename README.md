@@ -79,6 +79,8 @@ A live message carries no text: `title`, `body`, `level`, `sound`, `thread`, `co
 - iOS: `apns-push-type: liveactivity`, topic `<bundle id>.push-type.liveactivity`, priority 10 (high) or 5 (low), body `{"aps":{"timestamp","event":"update"|"end","content-state":{"stage","percent","etaSeconds","updatedAt"},"dismissal-date"?}}`. `dismissal-date` = `timestamp + dismissAfter`.
 - Android: data-only message (no `notification` block, so the app always runs), `data` = `event, id, server?, stage, percent, etaSeconds, updatedAt, end, dismissAfter` as strings, `android.priority` high or normal, `collapse_key: live-<id>`.
 
+Live updates are on for every app unless its config says `live_updates: false`; then a `live` message answers 403 `live updates are off for this app`, and alerts still go.
+
 Live updates have their own daily quota, apart from alerts: `registration.live_daily_quota` (2000) for public keys, `limits.live_daily_quota` (0 = unlimited) for manual keys. Running out answers `quota_exceeded` with `error: "daily live quota reached"`; alerts still go. A relay older than v1.1.0 rejects the `live` field with 400.
 
 ### Open registration (v0.4.0)

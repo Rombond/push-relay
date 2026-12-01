@@ -58,6 +58,8 @@ type App struct {
 	Media        bool
 	// OpenRegistration: any server may get a public key with POST /v1/register.
 	OpenRegistration bool
+	// LiveUpdatesOff refuses live updates (config live_updates: false). The zero value keeps them on, as before.
+	LiveUpdatesOff bool
 }
 
 type Server struct {
@@ -354,6 +356,9 @@ func (s *Server) validate(key store.Key, req *Request) (*App, *httpError) {
 		return nil, &httpError{http.StatusBadRequest, "invalid server"}
 	}
 	if req.Live != nil {
+		if app.LiveUpdatesOff {
+			return nil, &httpError{http.StatusForbidden, "live updates are off for this app"}
+		}
 		if herr := s.validateLive(req); herr != nil {
 			return nil, herr
 		}

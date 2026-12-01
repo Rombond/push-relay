@@ -69,7 +69,13 @@ type App struct {
 	// OpenRegistration lets any server get a public key with POST /v1/register (public store apps).
 	// Public keys never get free_text.
 	OpenRegistration bool `yaml:"open_registration"`
+	// LiveUpdates allows live updates ("event": "live") for this app. On when absent, as before;
+	// `live_updates: false` refuses them, for apps that have no Live Activity or ongoing notification.
+	LiveUpdates *bool `yaml:"live_updates"`
 }
+
+// LiveUpdatesOn reports whether the app accepts live updates (on unless live_updates: false).
+func (a App) LiveUpdatesOn() bool { return a.LiveUpdates == nil || *a.LiveUpdates }
 
 type APNs struct {
 	BundleID string `yaml:"bundle_id"`
