@@ -26,6 +26,7 @@ limits:
 #   unused_days: 90           # delete public keys unused this long, -1 = never
 #   ip_retention_days: 30     # keep registration address hashes this long, -1 = forever
 #   client_ip_header: X-Forwarded-For   # only behind your reverse proxy
+#   rotation_needs_key: true            # rotating an active key needs that key as Bearer
 
 apps:
   tipsarr:

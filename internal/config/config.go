@@ -45,6 +45,10 @@ type Registration struct {
 	// ClientIPHeader names a header set by your reverse proxy (e.g. X-Forwarded-For, last entry used).
 	// Empty = the TCP peer address. Only set it when the relay is reachable through that proxy alone.
 	ClientIPHeader string `yaml:"client_ip_header"`
+	// RotationNeedsKey: registering again with the installId of an active key rotates it only when the request
+	// carries that key as Bearer (409 install_id_in_use otherwise), so a leaked installId cannot take a server's
+	// key over. Off by default: a server that lost its key then has to register with a new installId.
+	RotationNeedsKey bool `yaml:"rotation_needs_key"`
 }
 
 type Limits struct {

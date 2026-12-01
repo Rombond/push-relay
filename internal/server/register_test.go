@@ -218,3 +218,62 @@ func httptestRecorder(t *testing.T, e *env) string {
 	e.s.Metrics().Handler().ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil))
 	return w.Body.String()
 }
+
+func TestRotationNeedsTheCurrentKey(t *testing.T) {
+	e := regEnv(t, config.Registration{NewKeysPerHour: 50, DailyQuota: 200, RotationNeedsKey: true})
+	_, out := e.post(t, "/v1/register", "", regBody(inst1))
+	k1 := out["key"].(string)
+	// Someone who only knows the installation id cannot take the key over, with no key or a wrong one.
+	for _, proof := range []string{"", "pr_not-the-key", e.key} {
+		resp, out := e.post(t, "/v1/register", proof, regBody(inst1))
+		if resp.StatusCode != 409 || out["error"] != "install_id_in_use" {
+			t.Fatalf("proof %q: %d %v", proof, resp.StatusCode, out)
+		}
+	}
+	// The key itself without the Bearer prefix is not accepted, as on /v1/push.
+	req, _ := http.NewRequest("POST", e.srv.URL+"/v1/register", strings.NewReader(`{"app":"tipsarr","installId":"`+inst1+`"}`))
+	req.Header.Set("Authorization", k1)
+	raw, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw.Body.Close()
+	if raw.StatusCode != 409 {
+		t.Fatalf("raw key without Bearer: %d", raw.StatusCode)
+	}
+	if r, _ := e.post(t, "/v1/push", k1, good()); r.StatusCode != 200 {
+		t.Fatalf("the key was changed: %d", r.StatusCode)
+	}
+	// The holder rotates it.
+	resp, out := e.post(t, "/v1/register", k1, regBody(inst1))
+	if resp.StatusCode != 200 || out["rotated"] != true || out["key"] == k1 {
+		t.Fatalf("%d %v", resp.StatusCode, out)
+	}
+	if r, _ := e.post(t, "/v1/push", k1, good()); r.StatusCode != 401 {
+		t.Fatalf("old key still works: %d", r.StatusCode)
+	}
+	// A server that lost its key registers with a new installation id.
+	if resp, _ := e.post(t, "/v1/register", "", regBody("b1c2d3e4f5a6b7c8d9e0")); resp.StatusCode != 201 {
+		t.Fatalf("new installation: %d", resp.StatusCode)
+	}
+}
+
+func TestRotationWithoutTheSettingStaysFree(t *testing.T) {
+	e := regEnv(t, config.Registration{NewKeysPerHour: 50, DailyQuota: 200})
+	e.post(t, "/v1/register", "", regBody(inst1))
+	if resp, out := e.post(t, "/v1/register", "", regBody(inst1)); resp.StatusCode != 200 || out["rotated"] != true {
+		t.Fatalf("%d %v", resp.StatusCode, out)
+	}
+}
+
+func TestRevokedKeyIsReplacedWithoutProof(t *testing.T) {
+	e := regEnv(t, config.Registration{NewKeysPerHour: 50, DailyQuota: 200, RotationNeedsKey: true})
+	_, out := e.post(t, "/v1/register", "", regBody(inst1))
+	if err := e.st.Revoke(int64(out["keyId"].(float64))); err != nil {
+		t.Fatal(err)
+	}
+	// A revoked key frees its installation id, as before: there is no active key to protect.
+	if resp, out := e.post(t, "/v1/register", "", regBody(inst1)); resp.StatusCode != 201 || out["rotated"] != false {
+		t.Fatalf("%d %v", resp.StatusCode, out)
+	}
+}

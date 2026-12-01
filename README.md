@@ -98,12 +98,15 @@ Reply `{"key": "pr_...", "keyId": 12, "app": "tipsarr", "rotated": false, "daily
 | HTTP | `error` | Meaning |
 |---|---|---|
 | 201 | | new key |
-| 200 | | same `app` + `installId` registered again: the key is rotated, the previous one stops working at once. Retrying or reinstalling costs nothing |
+| 200 | | same `app` + `installId` registered again: the key is rotated, the previous one stops working at once. Retrying or reinstalling costs nothing, unless `registration.rotation_needs_key` is on (see below) |
 | 400 | `invalid_request`, `unknown_app`, `invalid_install_id`, `invalid_server_url`, `invalid_version` | fix the request, do not retry |
 | 403 | `registration_not_allowed` | the app does not accept registration |
 | 403 | `registration_closed` | kill switch on; retry much later (hours) |
+| 409 | `install_id_in_use` | `rotation_needs_key` is on and the request did not carry the current key of this `installId` |
 | 429 | `rate_limited` | too many calls from this address, see `Retry-After` |
 | 429 | `registration_cap` | the relay's hourly cap of new keys is reached, see `Retry-After` |
+
+With `registration.rotation_needs_key: true` an active key is rotated only when the request also carries it, as `Authorization: Bearer <current key>`; anything else answers 409 `install_id_in_use` and leaves the key as it is. Knowing a server's `installId` is then not enough to take its key over. Registration is then no longer idempotent: a server that lost its key, or never received the answer that rotated it, gets 409 for that `installId` from then on and must register with a new `installId` (a new key, under the hourly cap); its old key stays until it is unused for `unused_days` or revoked. Off by default, so existing servers keep rotating freely. Turn it on only when your servers send their current key with every registration.
 
 A key revoked by the operator answers 401 on push; register again with the same `installId` gets a new key (counts as new). On 401 the server should re-register once, not in a loop.
 
@@ -139,6 +142,8 @@ registration:
   unused_days: 90          # public keys without any request this long are deleted (daily job); -1 = never
   ip_retention_days: 30    # registration address hashes are dropped after this; -1 = forever
   client_ip_header: ""     # e.g. X-Forwarded-For behind Caddy (last entry used); empty = TCP peer
+  # with rotation_needs_key, rotating an active key needs that key as Bearer, else 409 install_id_in_use
+  rotation_needs_key: false
 apps:
   tipsarr:
     open_registration: true

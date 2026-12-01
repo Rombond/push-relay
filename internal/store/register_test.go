@@ -202,3 +202,28 @@ func TestTouchAndCount(t *testing.T) {
 		t.Fatal("switch")
 	}
 }
+
+func TestRegisterWithRequireCurrentKey(t *testing.T) {
+	s := open(t)
+	t0 := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
+	a, _, err := s.Register(reg("tipsarr", "install-aaaaaaaaaaaa", ""), 10, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := reg("tipsarr", "install-aaaaaaaaaaaa", "")
+	r.RequireCurrentKey = true
+	for _, proof := range []string{"", "pr_wrong"} {
+		r.CurrentKey = proof
+		if _, _, err := s.Register(r, 10, t0.Add(time.Minute)); !errors.Is(err, ErrInstallInUse) {
+			t.Fatalf("proof %q: %v", proof, err)
+		}
+	}
+	if _, err := s.Lookup(a.Raw); err != nil {
+		t.Fatalf("key changed by a refused rotation: %v", err)
+	}
+	r.CurrentKey = a.Raw
+	b, _, err := s.Register(r, 10, t0.Add(2*time.Minute))
+	if err != nil || !b.Rotated || b.ID != a.ID {
+		t.Fatalf("%+v %v", b, err)
+	}
+}
