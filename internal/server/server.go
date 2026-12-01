@@ -75,6 +75,10 @@ type Server struct {
 	reg       config.Registration
 	regLim    *limit.Limiter
 	regMu     sync.Mutex
+	// pending holds a place in the daily quota for each push that passed the check and is not recorded yet,
+	// so parallel requests of one key cannot all pass before any of them is counted.
+	pendMu  sync.Mutex
+	pending map[string]int
 }
 
 func New(st *store.Store, apps map[string]*App, lim config.Limits, log *slog.Logger) *Server {
@@ -89,6 +93,7 @@ func New(st *store.Store, apps map[string]*App, lim config.Limits, log *slog.Log
 		keyLim:    limit.New(rate.Limit(lim.KeyRate), lim.KeyBurst),
 		tokLim:    limit.New(rate.Limit(float64(perMin)/60), max(3, perMin/2)),
 		met:       newMetrics(),
+		pending:   map[string]int{},
 	}
 	s.SetRegistration(config.Registration{NewKeysPerHour: 50, PerIPPerMinute: 30, DailyQuota: 200, LiveDailyQuota: 2000})
 	s.met.Keys = st.CountKeys
@@ -453,6 +458,60 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"url": u, "expiresAt": exp.UTC().Format(time.RFC3339)})
 }
 
+// hold is a place in a daily quota for a push that passed the check and is not recorded yet (see reserve).
+type hold struct {
+	s    *Server
+	slot string // "" = no quota applies
+}
+
+// reserve checks a daily quota and holds one place for a push that is about to be sent. A single relay process
+// owns the database, so a lock in memory is enough.
+func (s *Server) reserve(slot string, q int, used func() (int, error)) (hold, bool, error) {
+	s.pendMu.Lock()
+	defer s.pendMu.Unlock()
+	n, err := used()
+	if err != nil {
+		return hold{}, false, err
+	}
+	if n+s.pending[slot] >= q {
+		return hold{}, false, nil
+	}
+	s.pending[slot]++
+	return hold{s: s, slot: slot}, true, nil
+}
+
+// record stores the usage of the push and gives its place back in one step under the lock, so a concurrent check
+// never sees the push both in the database and as held. While another process holds the SQLite write lock (a
+// `relay keys` command), the write waits up to the busy timeout and quota checks of all keys wait with it.
+func (h *hold) record(save func() error) error {
+	if h.slot == "" {
+		return save()
+	}
+	h.s.pendMu.Lock()
+	defer h.s.pendMu.Unlock()
+	err := save()
+	h.s.dropLocked(h.slot)
+	h.slot = ""
+	return err
+}
+
+// release gives the place back without a record: the push was not sent (a limit refused it, or a panic).
+func (h *hold) release() {
+	if h.slot == "" {
+		return
+	}
+	h.s.pendMu.Lock()
+	defer h.s.pendMu.Unlock()
+	h.s.dropLocked(h.slot)
+	h.slot = ""
+}
+
+func (s *Server) dropLocked(slot string) {
+	if s.pending[slot]--; s.pending[slot] <= 0 {
+		delete(s.pending, slot)
+	}
+}
+
 // process validates one request, applies the limits, delivers it and records the outcome.
 // A non-nil *httpError means the request itself is wrong (nothing was sent).
 func (s *Server) process(ctx context.Context, key store.Key, req Request) (push.Result, *httpError) {
@@ -481,13 +540,18 @@ func (s *Server) process(ctx context.Context, key store.Key, req Request) (push.
 	log := s.Log.With("key", key.ID, "app", req.App, "platform", req.Platform, "event", req.Event, "device", th[:8])
 
 	now := s.Now()
+	var held hold
+	defer held.release() // no-op once recorded
 	if q := s.quotaFor(key); q > 0 {
-		n, err := s.Store.Today(key.ID, now)
+		slot := "alert:" + strconv.FormatInt(key.ID, 10) + ":" + now.UTC().Format(time.DateOnly) // the quota is per UTC day
+		h, ok, err := s.reserve(slot, q, func() (int, error) { return s.Store.Today(key.ID, now) })
 		if err != nil {
 			log.Error("quota", "err", err)
 			return push.Result{}, &httpError{http.StatusInternalServerError, "internal error"}
 		}
-		if n >= q {
+		if ok {
+			held = h
+		} else {
 			u := now.UTC()
 			next := time.Date(u.Year(), u.Month(), u.Day()+1, 0, 0, 0, 0, time.UTC)
 			res := push.Result{Status: push.QuotaExceeded, RetryAfter: retrySeconds(next.Sub(now)), Error: "daily quota reached"}
@@ -509,7 +573,7 @@ func (s *Server) process(ctx context.Context, key store.Key, req Request) (push.
 		Level: req.Level, Silent: req.Sound == "none", Thread: req.Thread, Collapse: req.Collapse, TTL: req.TTL, Image: req.Image,
 	})
 	// A device that went away is a normal outcome, not a failure of the relay.
-	if err := s.Store.Record(key.ID, now, res.Status != push.Failed); err != nil {
+	if err := held.record(func() error { return s.Store.Record(key.ID, now, res.Status != push.Failed) }); err != nil {
 		log.Error("record usage", "err", err)
 	}
 	s.met.count(req.App, req.Platform, res.Status)
@@ -542,13 +606,18 @@ func (s *Server) processLive(ctx context.Context, key store.Key, app *App, req R
 	th := tokenHash(req.Platform, req.Token)
 	log := s.Log.With("key", key.ID, "app", req.App, "platform", req.Platform, "event", req.Event, "device", th[:8])
 	now := s.Now()
+	var held hold
+	defer held.release() // no-op once recorded
 	if q := s.liveQuotaFor(key); q > 0 {
-		n, err := s.Store.LiveToday(key.ID, now)
+		slot := "live:" + strconv.FormatInt(key.ID, 10) + ":" + now.UTC().Format(time.DateOnly)
+		h, ok, err := s.reserve(slot, q, func() (int, error) { return s.Store.LiveToday(key.ID, now) })
 		if err != nil {
 			log.Error("live quota", "err", err)
 			return push.Result{}, &httpError{http.StatusInternalServerError, "internal error"}
 		}
-		if n >= q {
+		if ok {
+			held = h
+		} else {
 			u := now.UTC()
 			next := time.Date(u.Year(), u.Month(), u.Day()+1, 0, 0, 0, 0, time.UTC)
 			res := push.Result{Status: push.QuotaExceeded, RetryAfter: retrySeconds(next.Sub(now)), Error: "daily live quota reached"}
@@ -572,7 +641,7 @@ func (s *Server) processLive(ctx context.Context, key store.Key, app *App, req R
 		Live: &push.Live{Stage: l.Stage, Percent: l.Percent, ETASeconds: l.ETASeconds, Timestamp: ts,
 			End: l.End, DismissAfter: l.DismissAfter, High: l.Priority == "high"},
 	})
-	if err := s.Store.RecordLive(key.ID, now, res.Status != push.Failed); err != nil {
+	if err := held.record(func() error { return s.Store.RecordLive(key.ID, now, res.Status != push.Failed) }); err != nil {
 		log.Error("record live usage", "err", err)
 	}
 	s.met.count(req.App, req.Platform, res.Status)
