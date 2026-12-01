@@ -58,6 +58,8 @@ type App struct {
 	Media        bool
 	// OpenRegistration: any server may get a public key with POST /v1/register.
 	OpenRegistration bool
+	// Background: servers may send silent pushes ("background": true) that only wake the app.
+	Background bool
 }
 
 type Server struct {
@@ -133,6 +135,9 @@ type Request struct {
 	Image    string `json:"image"`    // https URL on an allowed domain, or from POST /v1/media
 	// v1.1.0: a live update (Live Activity / data-only) instead of an alert. Needs event "live".
 	Live *LiveRequest `json:"live"`
+	// A silent push that only wakes the app (APNs background, FCM data-only), for apps with background: true.
+	// The event must be one of the app's templates; its text is not sent.
+	Background bool `json:"background"`
 }
 
 // LiveRequest is the state of a followed request. Enum and numbers only: no text ever reaches the phone.
@@ -354,8 +359,21 @@ func (s *Server) validate(key store.Key, req *Request) (*App, *httpError) {
 		return nil, &httpError{http.StatusBadRequest, "invalid server"}
 	}
 	if req.Live != nil {
+		if req.Background {
+			return nil, &httpError{http.StatusBadRequest, "a message is either live or background"}
+		}
 		if herr := s.validateLive(req); herr != nil {
 			return nil, herr
+		}
+		return app, nil
+	}
+	if req.Background {
+		if !app.Background {
+			return nil, &httpError{http.StatusForbidden, "background pushes are off for this app"}
+		}
+		if req.Title != "" || req.Body != "" || req.Level != "" || req.Sound != "" || req.Thread != "" ||
+			req.Collapse != "" || req.TTL != nil || req.Image != "" {
+			return nil, &httpError{http.StatusBadRequest, "background messages carry no text or presentation fields"}
 		}
 		return app, nil
 	}
@@ -468,7 +486,9 @@ func (s *Server) process(ctx context.Context, key store.Key, req Request) (push.
 		return push.Result{}, &httpError{http.StatusBadRequest, "unknown event"}
 	}
 	title, body := text.Title, text.Body
-	if freeText(app, key) {
+	if req.Background {
+		title, body = "", "" // nothing is shown: the event name only tells the app what to fetch
+	} else if freeText(app, key) {
 		// Never logged below: only who sent it and which device it went to.
 		if t := cleanText(req.Title, maxTitleRunes); t != "" {
 			title = t
@@ -507,12 +527,18 @@ func (s *Server) process(ctx context.Context, key store.Key, req Request) (push.
 		Title: title, Body: body,
 		Event: req.Event, ID: req.ID, Category: category, Server: req.Server,
 		Level: req.Level, Silent: req.Sound == "none", Thread: req.Thread, Collapse: req.Collapse, TTL: req.TTL, Image: req.Image,
+		Background: req.Background,
 	})
 	// A device that went away is a normal outcome, not a failure of the relay.
 	if err := s.Store.Record(key.ID, now, res.Status != push.Failed); err != nil {
 		log.Error("record usage", "err", err)
 	}
 	s.met.count(req.App, req.Platform, res.Status)
+	if req.Background {
+		s.met.inc("push_relay_background_total", "app", req.App)
+		log.Info("background", "status", res.Status, "error", res.Error)
+		return res, nil
+	}
 	log.Info("push", "status", res.Status, "error", res.Error)
 	return res, nil
 }

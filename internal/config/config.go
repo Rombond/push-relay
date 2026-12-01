@@ -69,6 +69,9 @@ type App struct {
 	// OpenRegistration lets any server get a public key with POST /v1/register (public store apps).
 	// Public keys never get free_text.
 	OpenRegistration bool `yaml:"open_registration"`
+	// Background lets this app's servers send silent pushes (`"background": true`) that only wake the app.
+	// Off by default. They carry no text, so public keys may send them too.
+	Background bool `yaml:"background"`
 }
 
 type APNs struct {
