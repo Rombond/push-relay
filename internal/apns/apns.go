@@ -142,6 +142,24 @@ func buildPayload(m push.Message) []byte {
 	return body
 }
 
+// Background payload: content-available only, so iOS wakes the app without showing anything. The app reads
+// event, id and server and fetches what changed from its own server.
+type backgroundPayload struct {
+	APS    backgroundAPS `json:"aps"`
+	Event  string        `json:"event"`
+	ID     string        `json:"id"`
+	Server string        `json:"server,omitempty"`
+}
+
+type backgroundAPS struct {
+	ContentAvailable int `json:"content-available"`
+}
+
+func buildBackgroundPayload(m push.Message) []byte {
+	body, _ := json.Marshal(backgroundPayload{APS: backgroundAPS{ContentAvailable: 1}, Event: m.Event, ID: m.ID, Server: m.Server})
+	return body
+}
+
 // Live Activity payload (v1.1.0): content-state only, no alert. Keys match the app's ActivityAttributes.ContentState.
 type livePayload struct {
 	APS liveAPS `json:"aps"`
@@ -177,6 +195,8 @@ func (c *Client) Send(ctx context.Context, m push.Message) push.Result {
 	body := buildPayload(m)
 	if m.Live != nil {
 		body = buildLivePayload(m.Live)
+	} else if m.Background {
+		body = buildBackgroundPayload(m)
 	}
 	for attempt := 0; ; attempt++ {
 		res, expired := c.do(ctx, m, body, attempt > 0)
@@ -214,6 +234,12 @@ func (c *Client) do(ctx context.Context, m push.Message, body []byte, forceJWT b
 		req.Header.Set("apns-push-type", "liveactivity")
 		req.Header.Set("apns-priority", prio)
 		req.Header.Set("apns-expiration", strconv.FormatInt(c.cfg.Now().Add(keep).Unix(), 10))
+	} else if m.Background {
+		// Apple: push type background needs priority 5 (10 is an error) and the bundle id as topic.
+		req.Header.Set("apns-topic", c.cfg.BundleID)
+		req.Header.Set("apns-push-type", "background")
+		req.Header.Set("apns-priority", "5")
+		req.Header.Set("apns-expiration", strconv.FormatInt(c.cfg.Now().Add(24*time.Hour).Unix(), 10))
 	} else {
 		c.alertHeaders(req, m)
 	}

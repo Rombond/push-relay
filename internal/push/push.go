@@ -24,6 +24,10 @@ type Message struct {
 
 	// Live (v1.1.0): a Live Activity (iOS) / data-only (Android) update instead of an alert. No text at all.
 	Live *Live
+
+	// Background: a silent push that wakes the app so it can fetch from its own server (APNs push type
+	// background, content-available; FCM data-only). No text at all; Title, Body and presentation are unused.
+	Background bool
 }
 
 // Live is the state of a followed request: an enum and numbers only, never free text.

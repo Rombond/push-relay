@@ -10,6 +10,7 @@ Generic multi-app push relay (APNs + FCM), Go, MIT. Companion of Tipsarr (`~/Doc
 - New event: add it to `internal/templates/<app>.yaml` (en required) and to the README list.
 - Never deploy or add a reverse proxy route without the user's explicit go.
 - v1.1.0 live updates (`event: "live"`): enum and numbers only, no text or presentation field (`validateLive`), own daily quota (`LiveToday`/`RecordLive`).
+- Background pushes (`"background": true`, apps with `background: true`): no text or presentation field, the event must be a template, same quota as alerts. Absent, the alert payload stays byte for byte the same.
 
 ## Branches and release (same as Tipsarr)
 - `master` is protected (PR only, owner bypass), `develop` is the integration branch (never deleted). Feature branches → PR to `develop`; `develop` → PR to `master`; tag `vX.Y.Z` on master.

@@ -81,6 +81,20 @@ A live message carries no text: `title`, `body`, `level`, `sound`, `thread`, `co
 
 Live updates have their own daily quota, apart from alerts: `registration.live_daily_quota` (2000) for public keys, `limits.live_daily_quota` (0 = unlimited) for manual keys. Running out answers `quota_exceeded` with `error: "daily live quota reached"`; alerts still go. A relay older than v1.1.0 rejects the `live` field with 400.
 
+### Background pushes
+
+For apps with `background: true` (off by default). A silent push that only wakes the app, so it can fetch what changed from its own server: nothing is shown and no sound plays. Same endpoints (`/v1/push`, `/v1/push/batch`), with `"background": true`:
+
+```json
+{ "platform": "ios", "token": "<device token>", "sandbox": false,
+  "event": "request.created", "id": "123", "server": "tipsarr.example.org", "background": true }
+```
+
+The `event` must be one of the app's templates; its text is not sent. `title`, `body`, `level`, `sound`, `thread`, `collapse`, `ttl` and `image` are refused with 400, and `live` cannot be combined with it (400). An app without `background: true` answers 403 `background pushes are off for this app`. Since no text reaches the phone, public keys may send background pushes too. They count against the same daily quota as alerts, and `push_relay_background_total` counts them per app. A relay without this feature rejects the `background` field with 400.
+
+- iOS: `apns-push-type: background`, priority 5 (Apple: "Always use priority 5. Using priority 10 is an error."), topic = bundle id, kept 24 h. Payload `{"aps":{"content-available":1},"event":...,"id":...,"server":...}`. The app needs the Background Modes capability with Remote notifications. Apple treats these pushes as low priority and may delay or drop them, so use an alert for anything the user must see.
+- Android: a data-only message (`event`, `id`, `server`), priority normal, TTL 24 h, `collapse_key: background` (a device that was offline gets one wake-up); the app's `FirebaseMessagingService` decides what to do.
+
 ### Open registration (v0.4.0)
 
 For apps with `open_registration: true`. No authentication: the server identifies itself with an `installId`, a random id it generates once and keeps (16-128 chars `[A-Za-z0-9_-]`, 128 bits of randomness or more).
