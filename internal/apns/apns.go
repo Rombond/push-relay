@@ -135,7 +135,7 @@ func buildPayload(m push.Message) []byte {
 	if m.Thread != "" {
 		a.ThreadID = m.Thread
 	}
-	if m.Image != "" {
+	if m.Image != "" || m.Enrich {
 		a.MutableContent = 1
 	}
 	body, _ := json.Marshal(payload{APS: a, Event: m.Event, ID: m.ID, Server: m.Server, Image: m.Image})
