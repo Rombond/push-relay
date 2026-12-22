@@ -53,6 +53,20 @@ Reply `{"status": "sent" | "invalid_token" | "rate_limited" | "quota_exceeded" |
 
 `POST /v1/push/batch` takes `{"items": [ ... ]}` (1 to 100 entries) and always answers 200 with `{"items": [result, ...]}` in the same order. `GET /healthz`. Prometheus counters on the separate `admin_listen` port at `/metrics`.
 
+### Alerts completed by the app (`enrich`)
+
+`"enrich": true` on an alert tells the app to complete it (title, picture...) with details it fetches **from its own server**, before showing it. Nothing more goes through the relay, Apple or Google: the message carries the same event, id, server and template text, and that text is what the app shows when its server does not answer. It adds no text of the caller, so public keys may use it. Same quota as any alert.
+
+```json
+{ "platform": "ios", "token": "<device token>", "event": "request.available", "id": "123",
+  "lang": "en", "server": "tipsarr.example.org", "enrich": true }
+```
+
+- iOS: the usual alert plus `"mutable-content": 1`, so the app's Notification Service Extension runs. An app without one shows the text as is.
+- Android: a data-only message (no `notification` block, so the app's `FirebaseMessagingService` always runs), priority high (normal with `level: passive`). `data` = `event`, `id`, `server`?, `title`, `body`, `channel` (template category), `tag` (`collapse`, or the id), and `thread`, `sound`, `image` when set. **The app must build the notification itself**: send `enrich` only to app versions that do, others show nothing.
+
+Without the field (or with `false`) the payload is byte for byte the usual one. It cannot be combined with `live` (400). A relay without this feature rejects the field with 400 `invalid JSON body`, for the whole call in a batch and before sending anything: send the same items again without it.
+
 ### Live updates (v1.1.0)
 
 A follow-up of one item's progress, shown outside the app: an iOS Live Activity, or an ongoing Android notification. Same endpoints (`/v1/push`, `/v1/push/batch`), with `event: "live"` and a `live` object:

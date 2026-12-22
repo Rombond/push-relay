@@ -124,6 +124,9 @@ type Request struct {
 	Server   string `json:"server"` // optional: host (and port) of the Tipsarr server
 	Title    string `json:"title"`  // optional, only for apps with free_text: replaces the template title
 	Body     string `json:"body"`   // optional, only for apps with free_text: replaces the template body
+	// Enrich: the app completes the alert itself from its own server before showing it (APNs mutable-content, FCM
+	// data-only). It adds no text of the caller, so public keys may use it.
+	Enrich bool `json:"enrich"`
 	// v0.3.0, all optional; absent = the v0.2.0 payload. free_text apps only, except image (allow-list).
 	Level    string `json:"level"`    // passive, active, time-sensitive
 	Sound    string `json:"sound"`    // default, none
@@ -164,6 +167,9 @@ func (s *Server) validateLive(req *Request) *httpError {
 	if req.Title != "" || req.Body != "" || req.Level != "" || req.Sound != "" || req.Thread != "" ||
 		req.Collapse != "" || req.TTL != nil || req.Image != "" {
 		return &httpError{http.StatusBadRequest, "live messages carry no text or presentation fields"}
+	}
+	if req.Enrich {
+		return &httpError{http.StatusBadRequest, "enrich is for alerts, not live messages"}
 	}
 	l := req.Live
 	if !liveStages[l.Stage] {
@@ -504,7 +510,7 @@ func (s *Server) process(ctx context.Context, key store.Key, req Request) (push.
 
 	res := app.Senders[req.Platform].Send(ctx, push.Message{
 		Token: req.Token, Sandbox: req.Sandbox,
-		Title: title, Body: body,
+		Title: title, Body: body, Enrich: req.Enrich,
 		Event: req.Event, ID: req.ID, Category: category, Server: req.Server,
 		Level: req.Level, Silent: req.Sound == "none", Thread: req.Thread, Collapse: req.Collapse, TTL: req.TTL, Image: req.Image,
 	})

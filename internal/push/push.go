@@ -14,6 +14,10 @@ type Message struct {
 	Category string
 	Server   string // host of the Tipsarr server the alert is about, so the app opens the right account
 
+	// Enrich: the app completes this alert itself with details from its own server before showing it. Title and Body
+	// stay the fallback. APNs: mutable-content; FCM: data-only, so the app always runs.
+	Enrich bool
+
 	// Optional presentation (v0.3.0). Zero values keep the v0.2.0 behaviour and payload.
 	Level    string // "", "passive", "active", "time-sensitive"
 	Silent   bool   // no sound

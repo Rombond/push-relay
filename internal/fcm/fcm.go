@@ -149,6 +149,9 @@ func (c *Client) Send(ctx context.Context, m push.Message) push.Result {
 		Data:         data(m),
 		Android:      buildAndroid(m),
 	}})
+	if m.Enrich {
+		body = buildEnrich(m)
+	}
 	if m.Live != nil {
 		body = buildLive(m)
 	}
